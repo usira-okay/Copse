@@ -156,6 +156,8 @@ dependencies = [
  "nucleo-matcher",
  "serde",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

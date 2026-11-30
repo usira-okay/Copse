@@ -36,10 +36,7 @@ pub fn run(verbose: bool) -> Result<()> {
         println!("{NO_SOURCES}");
         return Ok(());
     }
-    let labels: Vec<_> = sources
-        .iter()
-        .map(|entry| format!("{:?} [{}]", entry.path, entry.branch))
-        .collect();
+    let labels: Vec<_> = sources.iter().map(super::worktree_menu_item).collect();
     let Some(selection) = fuzzy_select(SELECT_SOURCE, &labels)? else {
         println!("{CANCELLED}");
         return Ok(());

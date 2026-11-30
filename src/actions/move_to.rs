@@ -16,10 +16,7 @@ pub fn run(verbose: bool) -> Result<()> {
         println!("{NO_TARGETS}");
         return Ok(());
     }
-    let labels: Vec<_> = entries
-        .iter()
-        .map(|entry| format!("{:?} [{}]", entry.path, entry.branch))
-        .collect();
+    let labels: Vec<_> = entries.iter().map(super::worktree_menu_item).collect();
     let selected = fuzzy_select(SELECT_PROMPT, &labels)?;
     if let Some(index) = selected {
         execute(&entries[index])?;

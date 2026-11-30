@@ -48,14 +48,14 @@ pub fn get_repo_root_at(repo_dir: &Path, verbose: bool) -> Result<PathBuf> {
     Ok(root)
 }
 
-/// Represents a branch or tag reference.
+/// 可供使用者選為建立來源的 Git 分支或標籤。
 #[derive(Debug, Clone)]
 pub struct GitRef {
     pub name: String,
-    pub display: String,
     pub ref_type: GitRefType,
 }
 
+/// 建立來源在 Git 中的種類與所在位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitRefType {
     LocalBranch,
@@ -65,6 +65,7 @@ pub enum GitRefType {
 }
 
 impl GitRefType {
+    /// 決定建立來源在互動選單中的顯示順序。
     pub fn sort_order(&self) -> u8 {
         match self {
             GitRefType::LocalBranch => 0,
@@ -74,6 +75,7 @@ impl GitRefType {
         }
     }
 
+    /// 提供選單與除錯輸出共用的來源類型名稱。
     pub fn label(&self) -> &str {
         match self {
             GitRefType::LocalBranch => "Local Branch",
@@ -99,7 +101,6 @@ pub fn get_all_refs(verbose: bool) -> Result<Vec<GitRef>> {
             let name = line.strip_prefix(HEADS_PREFIX).unwrap_or(line).to_string();
             if !name.is_empty() {
                 refs.push(GitRef {
-                    display: format!("[Local Branch] {}", name),
                     name,
                     ref_type: GitRefType::LocalBranch,
                 });
@@ -123,7 +124,6 @@ pub fn get_all_refs(verbose: bool) -> Result<Vec<GitRef>> {
                 .to_string();
             if !name.is_empty() && symbolic_target.is_empty() {
                 refs.push(GitRef {
-                    display: format!("[Remote Branch] {}", name),
                     name,
                     ref_type: GitRefType::RemoteBranch,
                 });
@@ -142,7 +142,6 @@ pub fn get_all_refs(verbose: bool) -> Result<Vec<GitRef>> {
             let name = line.trim().to_string();
             if !name.is_empty() {
                 refs.push(GitRef {
-                    display: format!("[Local Tag] {}", name),
                     name,
                     ref_type: GitRefType::LocalTag,
                 });
@@ -180,7 +179,6 @@ pub fn get_all_refs(verbose: bool) -> Result<Vec<GitRef>> {
                 }
                 if !local_tags.contains(&name) {
                     refs.push(GitRef {
-                        display: format!("[Remote Tag] {}", name),
                         name,
                         ref_type: GitRefType::RemoteTag,
                     });
