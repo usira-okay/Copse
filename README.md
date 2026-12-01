@@ -21,7 +21,7 @@ A CLI tool to quickly control [git worktree](https://git-scm.com/docs/git-worktr
 ### 從 crates.io 安裝
 
 ```bash
-cargo install git_worktree_copse --version 0.2.0 --locked
+cargo install git_worktree_copse --version 0.2.1 --locked
 copse --help
 ```
 
