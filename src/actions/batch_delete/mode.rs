@@ -1,3 +1,5 @@
+use crate::menu_item::MenuTone::{self, Delete, Force, Plain};
+
 /// 整批共用的 worktree 與本地分支刪除策略。
 #[derive(Debug, Clone, Copy)]
 pub struct DeleteMode {
@@ -25,10 +27,22 @@ pub const MODES: [DeleteMode; 4] = [
     },
 ];
 
-/// 顯示整批刪除策略及強制清理未合併分支的影響。
-pub const MODE_LABELS: [&str; 4] = [
-    "❌  刪除 worktree，保留本地分支",
-    "⚡  強制刪除 worktree，保留本地分支",
-    "❌🌿 刪除 worktree 與本地分支",
-    "⚡🌿 強制刪除 worktree 與本地分支（包含未合併分支）",
+const DELETE: (MenuTone, &str) = (Delete, "刪除");
+const FORCE_DELETE: (MenuTone, &str) = (Force, "強制刪除");
+const KEEP_BRANCH: (MenuTone, &str) = (Plain, " worktree，保留本地分支");
+const REMOVE_BRANCH: (MenuTone, &str) = (Plain, " worktree 與本地分支");
+
+/// 對應各模式的畫面文字，僅標示刪除動作與未合併分支的風險。
+pub(super) const MODE_LABELS: [&[(MenuTone, &str)]; MODES.len()] = [
+    &[(Plain, "❌  "), DELETE, KEEP_BRANCH],
+    &[(Plain, "⚡  "), FORCE_DELETE, KEEP_BRANCH],
+    &[(Plain, "❌🌿 "), DELETE, REMOVE_BRANCH],
+    &[
+        (Plain, "⚡🌿 "),
+        FORCE_DELETE,
+        REMOVE_BRANCH,
+        (Plain, "（"),
+        (Force, "包含未合併分支"),
+        (Plain, "）"),
+    ],
 ];

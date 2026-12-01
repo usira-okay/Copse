@@ -1,26 +1,65 @@
 use std::cell::RefCell;
 use std::cmp::Reverse;
+use std::fmt::{self, Display};
 use std::io::IsTerminal;
 
 use anyhow::{Result, ensure};
-use inquire::Select;
+use console::Term;
+use inquire::{Select, ui::RenderConfig};
 use nucleo_matcher::pattern::{Atom, AtomKind, CaseMatching, Normalization};
 use nucleo_matcher::{Matcher, Utf32Str};
+
+use crate::menu_item::{MenuItem, colors_enabled};
 
 const TERMINAL_REQUIRED: &str =
     "模糊選單需要互動式終端，請將標準錯誤連接至終端或使用完整命令參數。";
 const SELECT_HELP: &str = "輸入文字搜尋，↑/↓ 選擇，Enter 確認，Esc 取消";
+// inquire 會先繪製一欄游標（或捲動記號），再補一個空白。
+const OPTION_PREFIX_WIDTH: usize = 2;
+
+struct FuzzyOption<'a> {
+    item: &'a MenuItem,
+    terminal: &'a Term,
+    colors: bool,
+}
+
+impl Display for FuzzyOption<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.colors {
+            return f.write_str(self.item.text());
+        }
+        let columns = usize::from(self.terminal.size().1);
+        f.write_str(&self.item.render(columns, OPTION_PREFIX_WIDTH, true))
+    }
+}
 
 /// 顯示可取消的模糊選單，回傳選項在原始清單中的索引。
-pub(crate) fn fuzzy_select(prompt: &str, items: &[impl AsRef<str>]) -> Result<Option<usize>> {
+pub(crate) fn fuzzy_select(prompt: &str, items: &[MenuItem]) -> Result<Option<usize>> {
     ensure!(std::io::stderr().is_terminal(), TERMINAL_REQUIRED);
+    let terminal = Term::stderr();
+    let colors = colors_enabled();
+    let options = items
+        .iter()
+        .map(|item| FuzzyOption {
+            item,
+            terminal: &terminal,
+            colors,
+        })
+        .collect();
+    let config = if colors {
+        RenderConfig::default_colored().with_selected_option(None)
+    } else {
+        RenderConfig::empty()
+    };
     // 共用匹配器與 Unicode 緩衝區，避免每個候選項目重複配置匹配記憶體。
     let matching = RefCell::new((Matcher::default(), Vec::new()));
-    let scorer = |query: &str, _option: &&str, label: &str, _index: usize| {
+    let scorer = |query: &str, option: &FuzzyOption<'_>, _label: &str, _index: usize| {
         let (matcher, buffer) = &mut *matching.borrow_mut();
-        score(query, label, matcher, buffer)
+        score(query, option.item.text(), matcher, buffer)
     };
-    let selection = Select::new(prompt, items.iter().map(AsRef::as_ref).collect())
+    let selection = Select::new(prompt, options)
+        .with_render_config(config)
+        .with_formatter(&|answer| answer.value.item.text().to_owned())
         .with_starting_cursor(0)
         .with_scorer(&scorer)
         .with_sorter(&sort_options)

@@ -6,6 +6,7 @@ mod fuzzy_select;
 mod git;
 mod interactive;
 mod list_entry;
+mod menu_item;
 mod repository;
 mod worktree_selection;
 

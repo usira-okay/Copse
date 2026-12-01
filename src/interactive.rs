@@ -1,13 +1,18 @@
-use crate::{actions, fuzzy_select::fuzzy_select, git};
+use crate::{
+    actions,
+    fuzzy_select::fuzzy_select,
+    git,
+    menu_item::{MenuItem, MenuTone},
+};
 use anyhow::Result;
 use std::path::PathBuf;
 
-const ACTIONS: &[&str] = &[
-    "📂  create",
-    "❌  delete",
-    "📍  move-to",
-    "📋  copy-changes",
-    "❌  batch-delete",
+const ACTIONS: [(&str, &str, MenuTone); 5] = [
+    ("📂  ", "create", MenuTone::Plain),
+    ("❌  ", "delete", MenuTone::Delete),
+    ("📍  ", "move-to", MenuTone::Plain),
+    ("📋  ", "copy-changes", MenuTone::Plain),
+    ("❌  ", "batch-delete", MenuTone::Delete),
 ];
 const ACTION_PROMPT: &str = "選擇操作";
 const CANCELLED: &str = "已取消操作。";
@@ -15,7 +20,10 @@ const CANCELLED: &str = "已取消操作。";
 /// 保留沒有子命令時的互動選單與取消行為。
 pub fn run(verbose: bool, absolute_path: bool, protected_dirs: &[PathBuf]) -> Result<()> {
     git::get_repo_root()?;
-    let selection = fuzzy_select(ACTION_PROMPT, ACTIONS)?;
+    let items = ACTIONS.map(|(icon, command, tone)| {
+        MenuItem::from_parts(&[(MenuTone::Plain, icon), (tone, command)])
+    });
+    let selection = fuzzy_select(ACTION_PROMPT, &items)?;
     match selection {
         Some(0) => actions::create::run(verbose, absolute_path),
         Some(1) => actions::delete::run(verbose, protected_dirs),

@@ -3,7 +3,11 @@ use console::style;
 use dialoguer::Input;
 use std::path::{Path, PathBuf};
 
-use crate::{fuzzy_select::fuzzy_select, git};
+use crate::{
+    fuzzy_select::fuzzy_select,
+    git::{self, GitRef, GitRefType},
+    menu_item::{MenuItem, MenuTone},
+};
 
 const NO_REFS: &str = "找不到可建立 worktree 的分支或標籤。";
 const SELECT_REFERENCE: &str = "選擇建立 worktree 的分支或標籤";
@@ -19,6 +23,19 @@ const REPO_NAME_REQUIRED: &str = "無法取得儲存庫名稱";
 const TARGET_PATH_FAILED: &str = "無法取得建立後的 worktree 路徑";
 const CD_MARKER: &str = "COPSE_CD:";
 
+fn reference_menu_item(reference: &GitRef) -> MenuItem {
+    let tone = match reference.ref_type {
+        GitRefType::LocalBranch => MenuTone::LocalBranch,
+        GitRefType::RemoteBranch => MenuTone::RemoteBranch,
+        GitRefType::LocalTag | GitRefType::RemoteTag => MenuTone::Tag,
+    };
+    MenuItem::from_parts(&[
+        (tone, &format!("[{}]", reference.ref_type.label())),
+        (MenuTone::Plain, " "),
+        (MenuTone::Plain, &reference.name),
+    ])
+}
+
 /// 收集互動輸入後，使用參數模式共用的建立流程。
 pub fn run(verbose: bool, absolute_path: bool) -> Result<()> {
     let refs = git::get_all_refs(verbose)?;
@@ -26,18 +43,14 @@ pub fn run(verbose: bool, absolute_path: bool) -> Result<()> {
         println!("{}", style(NO_REFS).yellow());
         return Ok(());
     }
-    let display_items: Vec<&str> = refs
-        .iter()
-        .map(|reference| reference.display.as_str())
-        .collect();
+    let display_items: Vec<_> = refs.iter().map(reference_menu_item).collect();
     let Some(selection) = fuzzy_select(SELECT_REFERENCE, &display_items)? else {
         println!("{}", style(OPERATION_CANCELLED).yellow());
         return Ok(());
     };
     let selected_ref = &refs[selection];
-    let Some(create_choice) =
-        fuzzy_select(SELECT_CREATE_MODE, &[CREATE_NEW_BRANCH, CREATE_DIRECTLY])?
-    else {
+    let modes = [CREATE_NEW_BRANCH, CREATE_DIRECTLY].map(MenuItem::plain);
+    let Some(create_choice) = fuzzy_select(SELECT_CREATE_MODE, &modes)? else {
         println!("{}", style(OPERATION_CANCELLED).yellow());
         return Ok(());
     };
@@ -52,9 +65,9 @@ pub fn run(verbose: bool, absolute_path: bool) -> Result<()> {
     };
     // 使用完整 ref 保留使用者在互動清單中選擇的來源種類。
     let reference = match selected_ref.ref_type {
-        git::GitRefType::LocalBranch => format!("refs/heads/{}", selected_ref.name),
-        git::GitRefType::RemoteBranch => format!("refs/remotes/{}", selected_ref.name),
-        git::GitRefType::LocalTag | git::GitRefType::RemoteTag => {
+        GitRefType::LocalBranch => format!("refs/heads/{}", selected_ref.name),
+        GitRefType::RemoteBranch => format!("refs/remotes/{}", selected_ref.name),
+        GitRefType::LocalTag | GitRefType::RemoteTag => {
             format!("refs/tags/{}", selected_ref.name)
         }
     };

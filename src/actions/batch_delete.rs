@@ -4,6 +4,7 @@ pub(super) mod item_result;
 mod mode;
 mod outcome;
 pub(super) mod prepared_target;
+mod selection_theme;
 pub(super) mod target;
 
 use std::collections::HashSet;
@@ -11,9 +12,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use console::style;
-use dialoguer::{Confirm, Input, MultiSelect, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, theme::ColorfulTheme};
 
-use crate::{fuzzy_select::fuzzy_select, git};
+use crate::{
+    fuzzy_select::fuzzy_select,
+    git,
+    menu_item::{MenuItem, MenuTone},
+};
 use discovery::canonical_path;
 use item_result::ItemResult;
 pub use mode::DeleteMode;
@@ -64,17 +69,18 @@ fn cancelled() -> Result<()> {
     Ok(())
 }
 
-fn label(target: &DeleteTarget) -> String {
-    let branch = if target.worktree.branch.is_empty() {
-        DETACHED_HEAD
+fn label(target: &DeleteTarget) -> MenuItem {
+    let (branch, tone) = if target.worktree.branch.is_empty() {
+        (DETACHED_HEAD, MenuTone::Plain)
     } else {
-        &target.worktree.branch
+        (target.worktree.branch.as_str(), MenuTone::LocalBranch)
     };
     // Debug 格式只用於畫面，防止路徑的換行或終端控制字元破壞清單。
-    format!(
-        "{:?} | [{}] | {:?}",
-        target.repository.root, branch, target.path
-    )
+    MenuItem::from_parts(&[
+        (MenuTone::Plain, &format!("{:?} | ", target.repository.root)),
+        (tone, &format!("[{branch}]")),
+        (MenuTone::Plain, &format!(" | {:?}", target.path)),
+    ])
 }
 
 fn print_messages(title: &str, messages: &[String]) {
@@ -95,6 +101,7 @@ pub(super) fn print_results(
     let (mut removed, mut skipped, mut failed, mut branch_failed) = (0, 0, 0, 0);
     for result in results {
         let target = label(&result.target);
+        let target = target.text();
         match &result.outcome {
             Outcome::Removed => {
                 removed += 1;
@@ -155,7 +162,7 @@ fn print_prepared(prepared: &[PreparedTarget], mode: DeleteMode) {
             Ok(false) => WILL_REMOVE.to_string(),
             Err(reason) => format!("{WILL_SKIP_ERROR}: {}", reason.escape_debug()),
         };
-        println!("  {} — {state}", label(&item.target));
+        println!("  {} — {state}", label(&item.target).text());
     }
     if mode.force {
         println!("{}", style(FORCE_WARNING).red().bold());
@@ -185,15 +192,13 @@ pub(super) fn select_and_execute(
     }
     let theme = ColorfulTheme::default();
     let labels: Vec<_> = targets.iter().map(label).collect();
-    let selections = MultiSelect::with_theme(&theme)
-        .with_prompt(SELECT_PROMPT)
-        .items(&labels)
-        .interact_opt()?;
+    let selections = selection_theme::select(SELECT_PROMPT, &labels, &theme)?;
     let selections = match selections {
         Some(selected) if !selected.is_empty() => selected,
         _ => return cancelled(),
     };
-    let choice = fuzzy_select(MODE_PROMPT, &MODE_LABELS)?;
+    let modes = MODE_LABELS.map(MenuItem::from_parts);
+    let choice = fuzzy_select(MODE_PROMPT, &modes)?;
     let Some(choice) = choice else {
         return cancelled();
     };
@@ -204,7 +209,7 @@ pub(super) fn select_and_execute(
         .collect();
     let prepared = executor::prepare(&selected, root, protected_dirs, verbose);
     print_prepared(&prepared, mode);
-    println!("{METHOD}: {}", MODE_LABELS[choice]);
+    println!("{METHOD}: {}", modes[choice].text());
     executor::ensure_prepared(&prepared, mode, &[])?;
     if Confirm::with_theme(&theme)
         .with_prompt(CONFIRM_PROMPT)
