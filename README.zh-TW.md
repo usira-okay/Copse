@@ -248,22 +248,33 @@ PowerShell 包裝腳本範例：
 
 ```powershell
 function Invoke-Copse {
-  $output = & copse @args
-  $copseExitCode = $LASTEXITCODE
-  $output | Write-Output
+  $previousOutputEncoding = [Console]::OutputEncoding
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  try {
+    $cdPath = $null
+    & copse @args | ForEach-Object {
+      if ($_ -match '^COPSE_CD:(.+)$') {
+        $cdPath = $Matches[1]
+      }
+      $_
+    }
+    $copseExitCode = $LASTEXITCODE
+  } finally {
+    [Console]::OutputEncoding = $previousOutputEncoding
+  }
   if ($copseExitCode -ne 0) {
+    $global:LASTEXITCODE = $copseExitCode
     return
   }
-  $cdLine = $output | Select-String '^COPSE_CD:(.+)$' | Select-Object -Last 1
-  if ($cdLine) {
-    Set-Location -LiteralPath $cdLine.Matches.Groups[1].Value -ErrorAction Stop
+  if ($null -ne $cdPath) {
+    Set-Location -LiteralPath $cdPath -ErrorAction Stop
   }
   $global:LASTEXITCODE = $copseExitCode
 }
 Set-Alias -Name cps -Value Invoke-Copse
 ```
 
-包裝腳本會保留失敗退出碼並留在原目錄。PowerShell 腳本可在呼叫後檢查 `$LASTEXITCODE`，需要結束腳本時使用 `exit $LASTEXITCODE`。
+包裝腳本會保留失敗退出碼並留在原目錄。PowerShell 腳本可在呼叫後檢查 `$LASTEXITCODE`，需要結束腳本時使用 `exit $LASTEXITCODE`。`copse` 的 stdout 固定為 UTF-8，`Invoke-Copse` 會暫時切換 `[Console]::OutputEncoding` 以正確解碼中文訊息與路徑；若在包裝函式外以 PowerShell 管線擷取 `copse` 輸出，亦須先將 `[Console]::OutputEncoding` 設為 UTF-8。
 
 ## 需求
 
