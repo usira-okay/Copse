@@ -9,17 +9,14 @@ use dialoguer::{
 use crate::menu_item::{MenuItem, colors_enabled};
 
 /// 以項目索引連結勾選狀態與標籤，讓 dialoguer 依實際繪出的換行數清除選單。
-pub(super) fn select(
-    prompt: &str,
-    items: &[MenuItem],
-    colorful: &ColorfulTheme,
-) -> dialoguer::Result<Option<Vec<usize>>> {
+pub(super) fn select(prompt: &str, items: &[MenuItem]) -> dialoguer::Result<Option<Vec<usize>>> {
     let term = Term::stderr();
     let colors = colors_enabled();
+    let colorful = ColorfulTheme::default();
     let theme = SelectionTheme {
         items,
         term: &term,
-        base: if colors { colorful } else { &SimpleTheme },
+        base: if colors { &colorful } else { &SimpleTheme },
         colors,
     };
     // dialoguer 另以原始 item 的位元組數估算換行；短索引不會把色碼或中文重複計入。

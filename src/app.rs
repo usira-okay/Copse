@@ -1,19 +1,24 @@
-use crate::{actions, cli::Cli, cli_command::CliCommand, git, interactive, worktree_selection};
+use crate::{
+    actions,
+    cli::{Cli, CliCommand},
+    git, interactive, paths, worktree_selection,
+};
 use anyhow::{Context, Result};
 
 const CURRENT_DIRECTORY_FAILED: &str = "無法取得啟動目錄";
 const CHANGE_DIRECTORY_FAILED: &str = "無法使用指定的工作目錄";
 
-/// 組裝工作目錄與命令，所有互動提示由互動入口處理。
+/// 組裝工作目錄與命令，全程顯式傳遞有效目錄而不變更程序全域工作目錄。
 pub fn run(cli: Cli) -> Result<()> {
-    git::require_batch_delete_git(cli.verbose)?;
-    let original_dir = worktree_selection::canonical_path(
-        &std::env::current_dir().context(CURRENT_DIRECTORY_FAILED)?,
-    )?;
+    let original_dir =
+        paths::canonical_path(&std::env::current_dir().context(CURRENT_DIRECTORY_FAILED)?)?;
     let directory = match cli.directory {
-        Some(path) => worktree_selection::canonical_path(&original_dir.join(path))?,
+        Some(path) => {
+            paths::canonical_path(&original_dir.join(path)).context(CHANGE_DIRECTORY_FAILED)?
+        }
         None => original_dir.clone(),
     };
+    git::require_supported_git(&directory, cli.verbose)?;
     let protected_dirs = [original_dir, directory.clone()];
     match cli.command {
         Some(CliCommand::Create {
@@ -94,9 +99,6 @@ pub fn run(cli: Cli) -> Result<()> {
                 cli.verbose,
             )
         }
-        None => {
-            std::env::set_current_dir(&directory).context(CHANGE_DIRECTORY_FAILED)?;
-            interactive::run(cli.verbose, cli.absolute_path, &protected_dirs)
-        }
+        None => interactive::run(&directory, cli.verbose, cli.absolute_path, &protected_dirs),
     }
 }

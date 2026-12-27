@@ -1,4 +1,4 @@
-use crate::{fuzzy_select::fuzzy_select, git, worktree_selection};
+use crate::{fuzzy_select::fuzzy_select, git, paths::canonical_path};
 use anyhow::{Result, ensure};
 use std::path::Path;
 
@@ -9,17 +9,26 @@ const INVALID_TARGET: &str = "無法切換到 bare 或已失效的 worktree";
 const CHANGE_HINT: &str = "切換目錄";
 const CD_MARKER: &str = "COPSE_CD:";
 
-/// 選取目標後共用與參數模式相同的路徑檢查及 shell 輸出。
-pub fn run(verbose: bool) -> Result<()> {
-    let entries = git::list_worktrees(verbose)?;
-    if entries.len() <= 1 {
+/// 過濾自身與失效項目後，共用與參數模式相同的路徑檢查及 shell 輸出。
+pub fn run(directory: &Path, verbose: bool) -> Result<()> {
+    let current_root = git::get_repo_root_at(directory, verbose)?;
+    let targets: Vec<_> = git::list_worktrees_at(directory, verbose)?
+        .into_iter()
+        .filter(|entry| {
+            !entry.is_bare
+                && entry.prunable.is_none()
+                && canonical_path(Path::new(&entry.path)).ok().as_deref()
+                    != Some(current_root.as_path())
+        })
+        .collect();
+    if targets.is_empty() {
         println!("{NO_TARGETS}");
         return Ok(());
     }
-    let labels: Vec<_> = entries.iter().map(super::worktree_menu_item).collect();
+    let labels: Vec<_> = targets.iter().map(super::worktree_menu_item).collect();
     let selected = fuzzy_select(SELECT_PROMPT, &labels)?;
     if let Some(index) = selected {
-        execute(&entries[index])?;
+        execute(&targets[index])?;
     } else {
         println!("{CANCELLED}");
     }
@@ -32,7 +41,7 @@ pub fn execute(selected: &git::Worktree) -> Result<()> {
         !selected.is_bare && selected.prunable.is_none(),
         INVALID_TARGET
     );
-    let target = worktree_selection::canonical_path(Path::new(&selected.path))?;
+    let target = canonical_path(Path::new(&selected.path))?;
     git::ensure_single_line_path(&target)?;
     println!("{CHANGE_HINT}：{target:?}");
     println!("{CD_MARKER}{}", target.display());

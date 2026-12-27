@@ -1,33 +1,27 @@
 pub(super) mod discovery;
 pub(super) mod executor;
-pub(super) mod item_result;
 mod mode;
-mod outcome;
-pub(super) mod prepared_target;
 mod selection_theme;
-pub(super) mod target;
+pub(super) mod types;
 
 use std::collections::HashSet;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use console::style;
-use dialoguer::{Confirm, Input, theme::ColorfulTheme};
+use console::{Style, style};
 
 use crate::{
     fuzzy_select::fuzzy_select,
     git,
-    menu_item::{MenuItem, MenuTone},
+    menu_item::{MenuItem, MenuTone, colors_enabled},
+    paths::canonical_path,
+    prompt,
 };
-use discovery::canonical_path;
-use item_result::ItemResult;
 pub use mode::DeleteMode;
 use mode::{MODE_LABELS, MODES};
-use outcome::Outcome;
-use prepared_target::PreparedTarget;
-use target::DeleteTarget;
+use types::{DeleteTarget, ItemResult, Outcome, PreparedTarget};
 
-const CURRENT_DIRECTORY_FAILED: &str = "無法取得啟動目錄";
 const MAIN_MISSING: &str = "無法找到主 worktree，不能決定預設搜尋位置";
 const ROOT_PARENT_MISSING: &str = "主 worktree 沒有父目錄，無法決定預設搜尋位置";
 const INVALID_ROOT_TEXT: &str = "搜尋根目錄不是有效的 UTF-8 路徑";
@@ -83,13 +77,20 @@ fn label(target: &DeleteTarget) -> MenuItem {
     ])
 }
 
-fn print_messages(title: &str, messages: &[String]) {
+fn write_messages(
+    writer: &mut dyn Write,
+    title: &str,
+    messages: &[String],
+    colors: bool,
+) -> io::Result<()> {
     if !messages.is_empty() {
-        println!("\n{}", style(title).yellow().bold());
+        let heading = Style::new().yellow().bold().force_styling(colors);
+        writeln!(writer, "\n{}", heading.apply_to(title))?;
         for message in messages {
-            println!("  {}", message.escape_debug());
+            writeln!(writer, "  {}", message.escape_debug())?;
         }
     }
+    Ok(())
 }
 
 /// 將完成結果及摘要寫入標準輸出，失敗診斷則寫入標準錯誤。
@@ -153,8 +154,14 @@ pub(super) fn print_results(
     );
 }
 
-fn print_prepared(prepared: &[PreparedTarget], mode: DeleteMode) {
-    println!("\n{}", style(CONFIRMATION).bold());
+fn write_prepared(
+    writer: &mut dyn Write,
+    prepared: &[PreparedTarget],
+    mode: DeleteMode,
+    colors: bool,
+) -> io::Result<()> {
+    let heading = Style::new().bold().force_styling(colors);
+    writeln!(writer, "\n{}", heading.apply_to(CONFIRMATION))?;
     for item in prepared {
         let state = match &item.status {
             Ok(true) if mode.force => WILL_DISCARD.to_string(),
@@ -162,21 +169,24 @@ fn print_prepared(prepared: &[PreparedTarget], mode: DeleteMode) {
             Ok(false) => WILL_REMOVE.to_string(),
             Err(reason) => format!("{WILL_SKIP_ERROR}: {}", reason.escape_debug()),
         };
-        println!("  {} — {state}", label(&item.target).text());
+        writeln!(writer, "  {} — {state}", label(&item.target).text())?;
     }
     if mode.force {
-        println!("{}", style(FORCE_WARNING).red().bold());
+        let warning = Style::new().red().bold().force_styling(colors);
+        writeln!(writer, "{}", warning.apply_to(FORCE_WARNING))?;
     }
     if mode.delete_branch {
-        println!(
+        writeln!(
+            writer,
             "{}",
             if mode.force {
                 FORCE_BRANCH_WARNING
             } else {
                 BRANCH_WARNING
             }
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// 單一儲存庫與跨儲存庫共用選取、最終確認及整批預檢。
@@ -190,9 +200,8 @@ pub(super) fn select_and_execute(
         println!("{NO_TARGETS}");
         return Ok(());
     }
-    let theme = ColorfulTheme::default();
     let labels: Vec<_> = targets.iter().map(label).collect();
-    let selections = selection_theme::select(SELECT_PROMPT, &labels, &theme)?;
+    let selections = selection_theme::select(SELECT_PROMPT, &labels)?;
     let selections = match selections {
         Some(selected) if !selected.is_empty() => selected,
         _ => return cancelled(),
@@ -208,15 +217,15 @@ pub(super) fn select_and_execute(
         .map(|index| targets[index].clone())
         .collect();
     let prepared = executor::prepare(&selected, root, protected_dirs, verbose);
-    print_prepared(&prepared, mode);
-    println!("{METHOD}: {}", modes[choice].text());
-    executor::ensure_prepared(&prepared, mode, &[])?;
-    if Confirm::with_theme(&theme)
-        .with_prompt(CONFIRM_PROMPT)
-        .default(false)
-        .interact_opt()?
-        != Some(true)
+    // 互動預覽與刪除方式寫入 stderr，避免被 shell wrapper 擷取 stdout 時延後到確認後才顯示。
+    let stderr_colors = colors_enabled();
     {
+        let mut stderr = io::stderr().lock();
+        write_prepared(&mut stderr, &prepared, mode, stderr_colors)?;
+        writeln!(stderr, "{METHOD}: {}", modes[choice].text())?;
+    }
+    executor::ensure_prepared(&prepared, mode, &[])?;
+    if prompt::confirm(CONFIRM_PROMPT, false)? != Some(true) {
         return cancelled();
     }
     let results = executor::execute(&prepared, root, protected_dirs, mode, verbose);
@@ -236,7 +245,13 @@ pub fn execute(
 ) -> Result<()> {
     let requested_root = effective_dir.join(root);
     let discovery = discovery::discover(&requested_root, protected_dirs, verbose)?;
-    print_messages(EXCLUDED, &discovery.excluded);
+    let stdout_colors = console::colors_enabled();
+    write_messages(
+        &mut io::stdout().lock(),
+        EXCLUDED,
+        &discovery.excluded,
+        stdout_colors,
+    )?;
     // 搜尋不完整時不能以找到的子集合開始刪除，即使使用者指定單一路徑。
     executor::ensure_prepared(&[], mode, &discovery.errors)?;
     let targets = if paths.is_empty() {
@@ -259,7 +274,7 @@ pub fn execute(
     };
     let prepared = executor::prepare(&targets, Some(&discovery.root), protected_dirs, verbose);
     if dry_run {
-        print_prepared(&prepared, mode);
+        write_prepared(&mut io::stdout().lock(), &prepared, mode, stdout_colors)?;
     }
     executor::ensure_prepared(&prepared, mode, &[])?;
     if dry_run {
@@ -277,9 +292,8 @@ pub fn execute(
 }
 
 /// 互動式跨儲存庫批次刪除 worktree，保護啟動與有效工作目錄。
-pub fn run(verbose: bool, protected_dirs: &[PathBuf]) -> Result<()> {
-    let effective_dir =
-        canonical_path(&std::env::current_dir().context(CURRENT_DIRECTORY_FAILED)?)?;
+pub fn run(directory: &Path, verbose: bool, protected_dirs: &[PathBuf]) -> Result<()> {
+    let effective_dir = canonical_path(directory)?;
     let entries = git::list_worktrees_at(&effective_dir, verbose)?;
     let main = entries
         .iter()
@@ -291,7 +305,6 @@ pub fn run(verbose: bool, protected_dirs: &[PathBuf]) -> Result<()> {
         .context(ROOT_PARENT_MISSING)?
         .join(ROOT_DIRECTORY);
     let default_text = default_root.to_str().context(INVALID_ROOT_TEXT)?;
-    let theme = ColorfulTheme::default();
     let has_controls = default_text.chars().any(char::is_control);
     let root_prompt = if has_controls {
         ROOT_CONTROL_PROMPT
@@ -299,13 +312,9 @@ pub fn run(verbose: bool, protected_dirs: &[PathBuf]) -> Result<()> {
         ROOT_PROMPT
     };
     if has_controls {
-        println!("{default_root:?}");
+        eprintln!("{default_root:?}");
     }
-    let input: String = Input::with_theme(&theme)
-        .with_prompt(root_prompt)
-        .with_initial_text(if has_controls { "" } else { default_text })
-        .allow_empty(true)
-        .interact_text()?;
+    let input = prompt::input_text(root_prompt, (!has_controls).then_some(default_text), true)?;
     let root = if input.is_empty() {
         if has_controls {
             default_root
@@ -316,9 +325,14 @@ pub fn run(verbose: bool, protected_dirs: &[PathBuf]) -> Result<()> {
         effective_dir.join(input)
     };
 
-    println!("{SEARCHING}");
+    eprintln!("{SEARCHING}");
     let discovery = discovery::discover(&root, protected_dirs, verbose)?;
-    print_messages(EXCLUDED, &discovery.excluded);
+    write_messages(
+        &mut io::stderr().lock(),
+        EXCLUDED,
+        &discovery.excluded,
+        colors_enabled(),
+    )?;
     executor::ensure_prepared(&[], MODES[0], &discovery.errors)?;
     select_and_execute(
         &discovery.targets,

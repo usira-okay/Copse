@@ -119,7 +119,7 @@ copse copy-changes --from-branch feature/topic --include-untracked --3way
 #### create
 
 1. Select a branch or tag (with fuzzy search)
-   - Sorted by: local branches → remote branches → local tags → remote tags
+   - Sorted by: local branches → remote branches → local tags
 2. Choose how to create the worktree:
    - 🌿 Create a new branch from the selected ref, then create worktree (default)
    - 📂 Create worktree directly from the selected ref

@@ -4,10 +4,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use super::target::DeleteTarget;
-use crate::{git, repository::Repository};
+use super::types::{DeleteTarget, Repository};
+use crate::{git, paths::canonical_path};
 
-const CANNOT_CANONICALIZE: &str = "無法正規化路徑";
 const CANNOT_READ_ROOT: &str = "無法讀取搜尋根目錄";
 const CANNOT_READ_DIRECTORY: &str = "無法讀取目錄";
 const CANNOT_READ_ENTRY: &str = "無法讀取目錄項目";
@@ -153,26 +152,24 @@ pub fn discover(root: &Path, protected_dirs: &[PathBuf], verbose: bool) -> Resul
     Ok(discovery)
 }
 
-/// 正規化路徑並移除 Windows 的延伸路徑前綴。
-pub fn canonical_path(path: &Path) -> Result<PathBuf> {
-    fs::canonicalize(path)
-        .map(git::strip_unc_prefix_path)
-        .with_context(|| format!("{CANNOT_CANONICALIZE}: {path:?}"))
-}
-
 /// 驗證目標位於搜尋根目錄內，且不經由根目錄內的目錄符號連結。
 pub fn ensure_within_root(path: &Path, root: &Path) -> Result<PathBuf> {
     let canonical_root = canonical_path(root)?;
-    let current_directory = std::env::current_dir().context(CURRENT_DIRECTORY_ERROR)?;
-    let absolute_root = if root.is_absolute() {
-        root.to_path_buf()
+    let (absolute_root, absolute_path) = if root.is_absolute() && path.is_absolute() {
+        (root.to_path_buf(), path.to_path_buf())
     } else {
-        current_directory.join(root)
-    };
-    let absolute_path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        current_directory.join(path)
+        let current = std::env::current_dir().context(CURRENT_DIRECTORY_ERROR)?;
+        let abs_root = if root.is_absolute() {
+            root.to_path_buf()
+        } else {
+            current.join(root)
+        };
+        let abs_path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            current.join(path)
+        };
+        (abs_root, abs_path)
     };
     let relative = absolute_path
         .strip_prefix(&absolute_root)
@@ -311,9 +308,9 @@ fn discover_repository(
 mod tests {
     use std::fs;
 
-    use crate::test_support::TestSandbox;
+    use crate::{paths::canonical_path, test_support::TestSandbox};
 
-    use super::{canonical_path, discover, ensure_within_root};
+    use super::{discover, ensure_within_root};
 
     #[test]
     fn discovers_two_repositories_and_deduplicates_shared_repository() {
