@@ -207,17 +207,19 @@ def _cursor_and_checks(frame):
 
 
 def menu_palette(binary, repository, target):
-    """核對主選單及建立來源各欄位的實際前景色。"""
+    """核對主選單及建立來源各欄位的實際前景色，並排除未取回的遠端標籤。"""
     with session(binary, repository, no_color="") as terminal:
         terminal.expect("batch-delete")
         _assert_fields(terminal.transcript, YELLOW, "delete", "batch-delete")
         _assert_fields(terminal.transcript, None, "create", "move-to", "copy-changes")
         terminal.send(ENTER)
-        terminal.expect("remote-v1")
+        terminal.expect("local-v1")
         _assert_fields(terminal.transcript, GREEN, "[Local Branch]")
         _assert_fields(terminal.transcript, CYAN, "[Remote Branch]")
-        _assert_fields(terminal.transcript, BRIGHT_MAGENTA, "[Local Tag]", "[Remote Tag]")
-        _assert_fields(terminal.transcript, None, " main", " origin/main", " local-v1", " remote-v1")
+        _assert_fields(terminal.transcript, BRIGHT_MAGENTA, "[Local Tag]")
+        _assert_fields(terminal.transcript, None, " main", " origin/main", " local-v1")
+        assert b"remote-v1" not in terminal.transcript, "不應連線列出本地不存在的遠端標籤"
+        assert b"[Remote Tag]" not in terminal.transcript, "不應顯示無法建立的 Remote Tag"
         terminal.send(ESCAPE)
         code, output = terminal.finish()
         assert code == 0 and CANCELLED in output, output
@@ -310,6 +312,15 @@ def defaults_and_cancellation(binary, repository, target):
         terminal.send(INTERRUPT)
         code, output = terminal.finish()
         assert code != 0 and CD_MARKER not in output, (code, output)
+    with session(binary, repository) as terminal:
+        terminal.expect(ACTION_PROMPT)
+        terminal.send("copy\r")
+        terminal.expect(COPY_PROMPT)
+        terminal.send(ENTER)
+        terminal.expect("是否包含未追蹤檔案？")
+        terminal.send(ESCAPE)
+        code, output = terminal.finish()
+        assert code == 0 and CANCELLED in output, (code, output)
 
 
 def no_match(binary, repository, target):
@@ -346,16 +357,18 @@ def delete_mode_cancel(binary, repository, target):
 
 
 def delete_confirmation_cancel(binary, repository, target):
-    """接受保守預設模式後取消最終確認，不得刪除 worktree 或分支。"""
+    """接受保守預設模式後取消最終確認，預覽須即時顯示於終端且不得刪除 worktree 或分支。"""
     with session(binary, repository) as terminal:
         _select_delete_target(terminal)
         terminal.send(ENTER)
         terminal.expect(DELETE_CONFIRM_PROMPT)
+        screen = "".join(value for _, value in _painted_text(terminal.transcript))
+        assert "即將處理的 worktree" in screen, screen
+        assert "刪除方式: ❌  刪除 worktree，保留本地分支" in screen, screen
+        assert "強制刪除會永久丟棄" not in screen, screen
         terminal.send(ESCAPE)
         code, output = terminal.finish()
         assert code == 0 and CANCELLED in output, (code, output)
-        assert "刪除方式: ❌  刪除 worktree，保留本地分支" in output, output
-        assert "強制刪除會永久丟棄" not in output, output
 
 
 if __name__ == "__main__":

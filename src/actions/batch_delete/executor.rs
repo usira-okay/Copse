@@ -3,15 +3,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::{git, repository::Repository};
+use crate::{git, paths::canonical_path};
 
 use super::{
-    discovery::{canonical_path, ensure_within_root},
-    item_result::ItemResult,
+    discovery::ensure_within_root,
     mode::DeleteMode,
-    outcome::Outcome,
-    prepared_target::PreparedTarget,
-    target::DeleteTarget,
+    types::{DeleteTarget, ItemResult, Outcome, PreparedTarget, Repository},
 };
 
 const INCOMPLETE: &str = "批次刪除未全部完成，請查看結果摘要";
@@ -222,7 +219,7 @@ mod tests {
 
     use super::super::mode::MODES;
     use super::*;
-    use crate::{git::Worktree, repository::Repository, test_support::TestSandbox};
+    use crate::{git::Worktree, paths::canonical_path, test_support::TestSandbox};
 
     fn target(repo: &Path, path: &Path, branch: &str) -> DeleteTarget {
         DeleteTarget {

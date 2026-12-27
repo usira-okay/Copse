@@ -1,10 +1,8 @@
-use crate::{fuzzy_select::fuzzy_select, git, worktree_selection};
+use crate::{fuzzy_select::fuzzy_select, git, paths::canonical_path, prompt};
 use anyhow::{Context, Result, ensure};
-use dialoguer::Confirm;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-const CURRENT_DIRECTORY_FAILED: &str = "無法取得目前工作目錄";
 const NO_SOURCES: &str = "沒有其他可複製變更的 worktree。";
 const SELECT_SOURCE: &str = "選擇要複製變更的來源 worktree";
 const INCLUDE_UNTRACKED: &str = "是否包含未追蹤檔案？既有目的檔案不會被覆寫";
@@ -23,13 +21,15 @@ const UNTRACKED_PATH_FAILED: &str = "無法檢查未追蹤檔案路徑";
 const UNTRACKED_COPY_FAILED: &str = "無法複製未追蹤檔案";
 
 /// 先收集全部互動選項，再使用參數模式共用的驗證與複製流程。
-pub fn run(verbose: bool) -> Result<()> {
-    let directory = std::env::current_dir().context(CURRENT_DIRECTORY_FAILED)?;
-    let destination = git::get_repo_root_at(&directory, verbose)?;
-    let sources: Vec<_> = git::list_worktrees_at(&directory, verbose)?
+pub fn run(directory: &Path, verbose: bool) -> Result<()> {
+    let destination = git::get_repo_root_at(directory, verbose)?;
+    let sources: Vec<_> = git::list_worktrees_at(directory, verbose)?
         .into_iter()
         .filter(|entry| {
-            !entry.is_bare && entry.prunable.is_none() && Path::new(&entry.path) != destination
+            !entry.is_bare
+                && entry.prunable.is_none()
+                && canonical_path(Path::new(&entry.path)).ok().as_deref()
+                    != Some(destination.as_path())
         })
         .collect();
     if sources.is_empty() {
@@ -41,24 +41,20 @@ pub fn run(verbose: bool) -> Result<()> {
         println!("{CANCELLED}");
         return Ok(());
     };
-    let include_untracked = Confirm::new()
-        .with_prompt(INCLUDE_UNTRACKED)
-        .default(false)
-        .interact()?;
-    let three_way = Confirm::new()
-        .with_prompt(ALLOW_THREE_WAY)
-        .default(false)
-        .interact()?;
-    if !Confirm::new()
-        .with_prompt(CONFIRM_COPY)
-        .default(true)
-        .interact()?
-    {
+    let Some(include_untracked) = prompt::confirm(INCLUDE_UNTRACKED, false)? else {
+        println!("{CANCELLED}");
+        return Ok(());
+    };
+    let Some(three_way) = prompt::confirm(ALLOW_THREE_WAY, false)? else {
+        println!("{CANCELLED}");
+        return Ok(());
+    };
+    if prompt::confirm(CONFIRM_COPY, true)? != Some(true) {
         println!("{CANCELLED}");
         return Ok(());
     }
     execute(
-        &directory,
+        directory,
         &sources[selection],
         include_untracked,
         three_way,
@@ -75,7 +71,7 @@ pub fn execute(
     verbose: bool,
 ) -> Result<()> {
     ensure!(!source.is_bare && source.prunable.is_none(), INVALID_SOURCE);
-    let source_path = worktree_selection::canonical_path(Path::new(&source.path))?;
+    let source_path = canonical_path(Path::new(&source.path))?;
     ensure!(
         git::get_repo_root_at(&source_path, verbose)? == source_path,
         INVALID_SOURCE

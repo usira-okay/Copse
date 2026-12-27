@@ -162,6 +162,44 @@ fn list_outside_a_repository_is_an_operation_error() {
     assert_code(&copse(&sandbox.root, &["list"]), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn list_json_marks_current_worktree_even_when_registered_via_symlink() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.repo("repo");
+    let real_dir = sandbox.root.join("real");
+    let alias_dir = sandbox.root.join("alias");
+    std::fs::create_dir(&real_dir).unwrap();
+    std::os::unix::fs::symlink(&real_dir, &alias_dir).unwrap();
+    let alias_worktree = alias_dir.join("topic");
+    sandbox.git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "topic",
+            alias_worktree.to_str().unwrap(),
+        ],
+    );
+    let real_subdir = real_dir.join("topic/subdir");
+    std::fs::create_dir(&real_subdir).unwrap();
+
+    let output = copse(
+        &sandbox.root,
+        &["-C", real_subdir.to_str().unwrap(), "list", "--json"],
+    );
+    assert_code(&output, 0);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let entries = json.as_array().unwrap();
+    let current: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry["is_current"] == true)
+        .collect();
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0]["branch"], "topic");
+}
+
 #[test]
 fn create_local_branch_uses_fixed_sanitized_path_and_marker() {
     let sandbox = TestSandbox::new();

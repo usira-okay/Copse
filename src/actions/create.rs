@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, bail};
 use console::style;
-use dialoguer::Input;
 use std::path::{Path, PathBuf};
 
 use crate::{
     fuzzy_select::fuzzy_select,
     git::{self, GitRef, GitRefType},
     menu_item::{MenuItem, MenuTone},
+    paths::canonical_path,
+    prompt,
 };
 
 const NO_REFS: &str = "找不到可建立 worktree 的分支或標籤。";
@@ -17,7 +18,6 @@ const CREATE_NEW_BRANCH: &str = "🌿  從來源建立新分支與 worktree";
 const CREATE_DIRECTLY: &str = "📂  直接從來源建立 worktree";
 const ENTER_NEW_BRANCH: &str = "輸入新分支名稱";
 const BRANCH_NAME_REQUIRED: &str = "分支名稱不可為空白";
-const CURRENT_DIR_FAILED: &str = "無法取得目前工作目錄";
 const MAIN_WORKTREE_REQUIRED: &str = "找不到主要 worktree";
 const REPO_NAME_REQUIRED: &str = "無法取得儲存庫名稱";
 const TARGET_PATH_FAILED: &str = "無法取得建立後的 worktree 路徑";
@@ -27,7 +27,7 @@ fn reference_menu_item(reference: &GitRef) -> MenuItem {
     let tone = match reference.ref_type {
         GitRefType::LocalBranch => MenuTone::LocalBranch,
         GitRefType::RemoteBranch => MenuTone::RemoteBranch,
-        GitRefType::LocalTag | GitRefType::RemoteTag => MenuTone::Tag,
+        GitRefType::LocalTag => MenuTone::Tag,
     };
     MenuItem::from_parts(&[
         (tone, &format!("[{}]", reference.ref_type.label())),
@@ -37,8 +37,8 @@ fn reference_menu_item(reference: &GitRef) -> MenuItem {
 }
 
 /// 收集互動輸入後，使用參數模式共用的建立流程。
-pub fn run(verbose: bool, absolute_path: bool) -> Result<()> {
-    let refs = git::get_all_refs(verbose)?;
+pub fn run(directory: &Path, verbose: bool, absolute_path: bool) -> Result<()> {
+    let refs = git::get_all_refs_at(directory, verbose)?;
     if refs.is_empty() {
         println!("{}", style(NO_REFS).yellow());
         return Ok(());
@@ -55,7 +55,7 @@ pub fn run(verbose: bool, absolute_path: bool) -> Result<()> {
         return Ok(());
     };
     let new_branch = if create_choice == 0 {
-        let name: String = Input::new().with_prompt(ENTER_NEW_BRANCH).interact_text()?;
+        let name = prompt::input_text(ENTER_NEW_BRANCH, None, false)?;
         if name.trim().is_empty() {
             bail!(BRANCH_NAME_REQUIRED);
         }
@@ -67,12 +67,10 @@ pub fn run(verbose: bool, absolute_path: bool) -> Result<()> {
     let reference = match selected_ref.ref_type {
         GitRefType::LocalBranch => format!("refs/heads/{}", selected_ref.name),
         GitRefType::RemoteBranch => format!("refs/remotes/{}", selected_ref.name),
-        GitRefType::LocalTag | GitRefType::RemoteTag => {
-            format!("refs/tags/{}", selected_ref.name)
-        }
+        GitRefType::LocalTag => format!("refs/tags/{}", selected_ref.name),
     };
     execute(
-        &std::env::current_dir().context(CURRENT_DIR_FAILED)?,
+        directory,
         &reference,
         new_branch.as_deref(),
         verbose,
@@ -111,18 +109,15 @@ pub fn execute(
     };
     git::create_worktree_at(repo_dir, &worktree_path, &source, new_branch, verbose)?;
     println!("已建立 worktree：{}", style(display_path.display()).green());
-    let target = worktree_path.canonicalize().context(TARGET_PATH_FAILED)?;
-    let target = git::strip_unc_prefix_path(target);
+    let target = canonical_path(&worktree_path).context(TARGET_PATH_FAILED)?;
     git::ensure_single_line_path(&target)?;
     println!("{CD_MARKER}{}", target.display());
     Ok(())
 }
 
 /// 以有效工作目錄計算可直接使用的相對路徑。
-fn pathdiff_relative(base: &std::path::Path, target: &std::path::Path) -> PathBuf {
-    // Windows 的延伸路徑前綴會干擾元件比較，先統一成一般路徑。
-    let base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
-    let base = git::strip_unc_prefix_path(base);
+fn pathdiff_relative(base: &Path, target: &Path) -> PathBuf {
+    let base = canonical_path(base).unwrap_or_else(|_| base.to_path_buf());
     let target_abs = if target.is_absolute() {
         target.to_path_buf()
     } else {
@@ -160,10 +155,7 @@ fn build_worktree_path(repo_root: &Path, repo_name: &str, branch_name: &str) -> 
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("/"));
-    // 與相對路徑基準使用一致的正規化方式。
-    let parent_dir = std::fs::canonicalize(&parent_dir)
-        .map(git::strip_unc_prefix_path)
-        .unwrap_or(parent_dir);
+    let parent_dir = canonical_path(&parent_dir).unwrap_or(parent_dir);
 
     parent_dir
         .join("worktree")

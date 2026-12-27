@@ -1,18 +1,10 @@
-use crate::git::{self, Worktree};
+use crate::{git::Worktree, paths::canonical_path};
 use anyhow::{Context, Result, ensure};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-const INVALID_PATH: &str = "無法正規化 worktree 路徑";
 const INVALID_SELECTOR: &str = "必須擇一指定 worktree 路徑或本地分支";
 const UNKNOWN_TARGET: &str = "找不到指定的 worktree";
 const AMBIGUOUS_TARGET: &str = "指定分支對應多個 worktree，請改用明確路徑";
-
-/// 取得實際路徑，統一 Windows 延伸路徑前綴。
-pub fn canonical_path(path: &Path) -> Result<PathBuf> {
-    path.canonicalize()
-        .map(git::strip_unc_prefix_path)
-        .with_context(|| format!("{INVALID_PATH}：{path:?}"))
-}
 
 /// 依完整根目錄或精確本地分支選取唯一登錄項目。
 pub fn resolve<'a>(
